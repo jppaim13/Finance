@@ -801,6 +801,15 @@ body:not(.acesso-total) [data-page="config"] { display: none !important; }
   pointer-events: none;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+/* Barra "Desfazer" da última categorização: aparece nos primeiros segundos e some sozinha. */
+.undo-bar { position: fixed; left: 50%; bottom: calc(var(--nav-b, 16px) + var(--nav-h, 61px) + 14px); transform: translateX(-50%) translateY(16px); z-index: 310; display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; background: var(--text); color: var(--bg); border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 14px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity .25s ease, transform .25s ease; max-width: calc(100vw - 24px); overflow: hidden; }
+.undo-bar.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+.undo-bar button { border: 0; background: rgba(255,255,255,.18); color: inherit; font: inherit; font-weight: 700; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+.undo-bar button:hover { background: rgba(255,255,255,.3); }
+.undo-prog { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--accent, #1baf7a); transform-origin: left; }
+.undo-bar.show .undo-prog { animation: undoCorre 8s linear forwards; }
+@keyframes undoCorre { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (min-width: 768px) { .undo-bar { bottom: 28px; } }
 
 /* ── Loading ────────────────────────────────────────────────────── */
 .loading-screen {
@@ -2650,6 +2659,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
 
 <!-- Toast -->
 <div class="toast" id="toast"></div>
+<div class="undo-bar" id="undoBar"></div>
 
 <!-- Funções puras de data/saldo — em date-utils.js pra poderem ser testadas
      de verdade em tests.html sem duplicar código. sw.js trata este arquivo
@@ -2689,7 +2699,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
 // e um indicador que sempre "parece atualizado" é pior que nenhum — só uma
 // constante no próprio arquivo garante que o valor vem do código que está
 // de fato rodando.
-const APP_VERSION = '2026-11-21';
+const APP_VERSION = '2026-11-24';
 // Lista gerada (date-utils.js, testada em tests.html): início FIXO em Mar/2026
 // (índice 0 nunca muda de significado) até o mês atual + 12. Era um literal de
 // 12 meses que parava o app em 01/03/2027 — ver Decisões no CLAUDE.md.
@@ -6115,9 +6125,10 @@ async function rcSalvarCategoria(sel, id, fonte, compraChave) {
   if (!categoria) return;
   if (categoria === 'fatura') { showToast('Pagamento de fatura: use o botão "📋 Fatura" na Categorização'); sel.value = ''; return; }
   if (fonte === 'lancamentos' && !confirm('Este lançamento se repete (parcelas/meses). A nova categoria vale para a série inteira. Continuar?')) { sel.value = ''; return; }
+  const linhasAntes = await _snapLinhas([{ id, fonte }]);
   const ok = await sbUpdate(fonte === 'lancamentos' ? 'lancamentos' : 'extrato', id, { categoria });
   if (!ok) { showToast('Erro ao mudar a categoria ❌'); sel.value = ''; return; }
-  if (compraChave) await _aplicarCategoriaPorCompra(compraChave, categoria, null);
+  const antesCompra = compraChave ? await _aplicarCategoriaPorCompra(compraChave, categoria, null) : null;
   const abertas = [...document.querySelectorAll('#rel-cat-list details[open]')].map(d => d.dataset.cat);
   const abertasMetas = [...document.querySelectorAll('#metas-list details[open]')].map(d => d.dataset.cat);
   await loadData();
@@ -6125,7 +6136,7 @@ async function rcSalvarCategoria(sel, id, fonte, compraChave) {
   renderMetas();
   document.querySelectorAll('#rel-cat-list details').forEach(d => { if (abertas.includes(d.dataset.cat)) d.open = true; });
   document.querySelectorAll('#metas-list details').forEach(d => { if (abertasMetas.includes(d.dataset.cat)) d.open = true; });
-  showToast('Categoria atualizada ✅');
+  _undoRegistrar('Categoria atualizada', linhasAntes, [antesCompra]);
 }
 
 // Linha (mini-card) de um lançamento com seletor de categoria — usada por
@@ -8849,6 +8860,7 @@ async function aplicarTodasSugestoes() {
   const rotulo = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'Aplicando...'; }
   let ok = 0, itensOk = 0;
+  _undoLote = { linhas: [], chaves: [] }; // acumula o estado anterior de todos os grupos: um único "Desfazer"
   for (const g of lista) {
     try {
       await categorizarGrupo(JSON.stringify(g.itens), g.categoria, g.apelido);
@@ -8856,8 +8868,9 @@ async function aplicarTodasSugestoes() {
       itensOk += g.itens.length;
     } catch (e) { console.error('aplicarTodasSugestoes', g.base, e); }
   }
+  const lote = _undoLote; _undoLote = null;
   if (btn) { btn.disabled = false; btn.textContent = rotulo; }
-  showToast(`${ok} ${ok === 1 ? 'grupo' : 'grupos'} · ${itensOk} ${itensOk === 1 ? 'transação categorizada' : 'transações categorizadas'} ✅`);
+  if (lote.linhas.length) _undoMostrar({ rotulo: `${ok} ${ok === 1 ? 'grupo' : 'grupos'} · ${itensOk} ${itensOk === 1 ? 'transação categorizada' : 'transações categorizadas'}`, linhas: lote.linhas, chaves: lote.chaves });
   await renderCategorizacao();
 }
 
@@ -8880,7 +8893,17 @@ async function aplicarTodasSugestoes() {
 // `apelido` (subtítulo) segue o MESMO caminho — ponto único de herança por
 // compra, sem segundo caminho. Só grava/propaga quando informado; nunca apaga.
 async function _aplicarCategoriaPorCompra(compraChave, categoria, apelido) {
-  if (!compraChave) return;
+  if (!compraChave) return null;
+  // Estado ANTERIOR (registro aprendido + parcelas irmãs ainda pendentes), devolvido para o "Desfazer".
+  const antes = { chave: compraChave, existia: false, categoria: null, apelido: null, irmas: [] };
+  try {
+    const { data: reg0 } = await _sb.from('pluggy_categorias_compra').select('categoria, apelido').eq('compra_chave', compraChave).maybeSingle();
+    if (reg0) { antes.existia = true; antes.categoria = reg0.categoria; antes.apelido = reg0.apelido ?? null; }
+    for (const t of ['extrato', 'lancamentos']) {
+      const { data: irm } = await _sb.from(t).select('id, categoria, apelido').eq('pluggy_compra_chave', compraChave).eq('categoria', 'nao_classificado');
+      (irm || []).forEach(r => antes.irmas.push({ tabela: t, id: r.id, categoria: r.categoria, apelido: r.apelido ?? null }));
+    }
+  } catch (e) { console.error('snapshot compra', e); }
   const reg = { compra_chave: compraChave, categoria, atualizado_em: new Date().toISOString() };
   if (apelido) reg.apelido = apelido;
   await _sb.from('pluggy_categorias_compra').upsert(reg);
@@ -8890,6 +8913,70 @@ async function _aplicarCategoriaPorCompra(compraChave, categoria, apelido) {
     if (apelido) await _sb.from(t)
       .update({ apelido }).eq('pluggy_compra_chave', compraChave).eq('categoria', 'nao_classificado').is('apelido', null);
   }
+  return antes;
+}
+
+// ── Desfazer a última categorização ────────────────────────────────────────
+// Cada categorização (linha, grupo, "aplicar todas", troca em Relatórios) guarda o estado anterior das linhas
+// tocadas (categoria + subtítulo) e do aprendizado por compra (registro e parcelas irmãs). A barra "Desfazer" fica na
+// tela 8 segundos; tocar restaura tudo. Só a ÚLTIMA categorização pode ser desfeita, e só enquanto a barra está visível.
+let _undoLote = null, _undoUltimo = null, _undoTimer = null;
+
+async function _snapLinhas(itens) {
+  const por = { extrato: [], lancamentos: [] };
+  (itens || []).forEach(i => por[i.fonte === 'lancamentos' ? 'lancamentos' : 'extrato'].push(i.id));
+  const out = [];
+  for (const t of ['extrato', 'lancamentos']) {
+    if (!por[t].length) continue;
+    const { data } = await _sb.from(t).select('id, categoria, apelido').in('id', por[t]);
+    (data || []).forEach(r => out.push({ tabela: t, id: r.id, categoria: r.categoria, apelido: r.apelido ?? null }));
+  }
+  return out;
+}
+
+function _undoRegistrar(rotulo, linhas, chaves) {
+  const parte = { linhas: linhas || [], chaves: (chaves || []).filter(Boolean) };
+  if (_undoLote) { _undoLote.linhas.push(...parte.linhas); _undoLote.chaves.push(...parte.chaves); return; }
+  _undoMostrar({ rotulo, ...parte });
+}
+
+function _undoMostrar(snap) {
+  _undoUltimo = snap;
+  clearTimeout(_undoTimer);
+  const el = document.getElementById('undoBar');
+  if (!el) return;
+  el.innerHTML = '<span>' + _escHtml(snap.rotulo) + '</span><button onclick="desfazerCategorizacao()">Desfazer</button><i class="undo-prog"></i>';
+  el.classList.remove('show');
+  void el.offsetWidth; // reinicia a animação do contador
+  el.classList.add('show');
+  _undoTimer = setTimeout(_undoEsconder, 8000);
+}
+
+function _undoEsconder() {
+  clearTimeout(_undoTimer);
+  _undoUltimo = null;
+  document.getElementById('undoBar')?.classList.remove('show');
+}
+
+async function desfazerCategorizacao() {
+  const snap = _undoUltimo;
+  if (!snap) return;
+  _undoEsconder();
+  let erro = false;
+  const volta = async l => {
+    const { error } = await _sb.from(l.tabela).update({ categoria: l.categoria, apelido: l.apelido }).eq('id', l.id);
+    if (error) { console.error('desfazer', error); erro = true; }
+  };
+  for (const l of snap.linhas) await volta(l);
+  for (const c of snap.chaves) {
+    for (const l of c.irmas || []) await volta(l);
+    const r = c.existia
+      ? await _sb.from('pluggy_categorias_compra').upsert({ compra_chave: c.chave, categoria: c.categoria, apelido: c.apelido, atualizado_em: new Date().toISOString() })
+      : await _sb.from('pluggy_categorias_compra').delete().eq('compra_chave', c.chave);
+    if (r.error) { console.error('desfazer (compra)', r.error); erro = true; }
+  }
+  showToast(erro ? 'Erro ao desfazer ❌' : 'Categorização desfeita ↩️');
+  await loadData();
 }
 
 // `fonte` ('extrato'|'lancamentos', default 'extrato' por compat com
@@ -8907,10 +8994,11 @@ async function categorizarLinha(id, categoria, apelido, compraChave, fonte) {
   const changes = { categoria };
   const apelidoFinal = apelido != null ? apelido.trim() : '';
   if (apelidoFinal) changes.apelido = apelidoFinal;
+  const linhasAntes = await _snapLinhas([{ id, fonte }]);
   const ok = await sbUpdate(tabela, id, changes);
   if (!ok) { showToast('Erro ao categorizar ❌'); return; }
-  if (compraChave) await _aplicarCategoriaPorCompra(compraChave, categoria, apelidoFinal || null);
-  showToast('Categorizado ✅');
+  const antesCompra = compraChave ? await _aplicarCategoriaPorCompra(compraChave, categoria, apelidoFinal || null) : null;
+  _undoRegistrar('Categorizado', linhasAntes, [antesCompra]);
   await renderCategorizacao();
 }
 
@@ -8960,6 +9048,7 @@ async function categorizarGrupo(itensJson, categoria, apelido) {
   const itens = JSON.parse(itensJson);
   const apelidoFinal = (apelido || '').trim();
   const renomear = !!apelidoFinal;
+  const linhasAntes = await _snapLinhas(itens);
   const resultados = await Promise.all(itens.map(i => {
     const changes = { categoria };
     if (renomear) changes.apelido = apelidoFinal;
@@ -8973,9 +9062,9 @@ async function categorizarGrupo(itensJson, categoria, apelido) {
   // por identidade) — aplica o aprendizado por chave, uma vez por compra
   // distinta presente no grupo, não uma chave só pro grupo inteiro.
   const chaves = [...new Set(itens.map(i => i.pluggy_compra_chave).filter(Boolean))];
-  await Promise.all(chaves.map(ch => _aplicarCategoriaPorCompra(ch, categoria, apelidoFinal || null)));
+  const antesCompras = await Promise.all(chaves.map(ch => _aplicarCategoriaPorCompra(ch, categoria, apelidoFinal || null)));
 
-  showToast('Grupo categorizado ✅');
+  _undoRegistrar(itens.length > 1 ? itens.length + ' transações categorizadas' : 'Categorizado', linhasAntes, antesCompras);
   await renderCategorizacao();
 }
 
