@@ -244,6 +244,15 @@ assertEqual(getVencimentoIdx('2026-12-28', 25, 5), 2027 * 12 + 2,
   assertEqual(d.getDate(), 29, 'vencimento dia 31 em fevereiro/2028 (bissexto): trava no dia 29');
 }
 
+// ─── competenciaCompraCartao: fatura real (fatura_venc) vence sobre o fechamento ───
+{
+  // XP: fechamento 17, vencimento 25. Compra de 17/12 pelo cadastro cai em dez/2026 (idx 2026*12+12).
+  assertEqual(competenciaCompraCartao({ data: '2026-12-17' }, 17, 25), 2026 * 12 + 12, 'sem fatura_venc: usa o fechamento cadastrado');
+  assertEqual(competenciaCompraCartao({ data: '2026-12-17', fatura_venc: '2027-01-25' }, 17, 25), 2027 * 12 + 1, 'com fatura_venc: vale a fatura real');
+  assertEqual(competenciaCompraCartao({ data: '2026-11-18', fatura_venc: '2026-11-25' }, 17, 25), 2026 * 12 + 11, 'compra após o fechamento cadastrado, mas na fatura de nov (fechamento real 18)');
+  assertEqual(competenciaCompraCartao({ data: '2026-12-17T00:00:00', fatura_venc: null }, 17, 25), 2026 * 12 + 12, 'data com hora e fatura_venc nulo');
+}
+
 // ─── gerarListaMeses: lista de meses com início FIXO em Mar/2026 ───────────
 {
   const ANTIGA = ['Mar-2026','Abr-2026','Mai-2026','Jun-2026','Jul-2026','Ago-2026',

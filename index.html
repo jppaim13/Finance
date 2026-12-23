@@ -2666,7 +2666,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
      como network-first (igual index.html), então não precisa de
      cache-busting manual (?v=N) — sempre carrega junto com a versão mais
      recente do index.html. -->
-<script src="date-utils.js?v=2026-11-11d"></script>
+<script src="date-utils.js?v=2026-12-23b"></script>
 <script>
 // Defesa contra index.html NOVO + date-utils.js ANTIGO em cache (aconteceu em
 // 15/10/2026: loadData() quebrava com "resolverSaldoCaixinha is not defined" e
@@ -2675,7 +2675,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
 // recarrega UMA vez e, se persistir, avisa. Ao criar função nova em
 // date-utils.js que o index.html use, acrescente-a nesta checagem.
 (function () {
-  if (typeof gerarListaMeses === 'function' && typeof resolverSaldoCaixinha === 'function' && typeof ocorrenciasAgenda === 'function') return;
+  if (typeof gerarListaMeses === 'function' && typeof resolverSaldoCaixinha === 'function' && typeof ocorrenciasAgenda === 'function' && typeof competenciaCompraCartao === 'function') return;
   try {
     if (!sessionStorage.getItem('dateUtilsRecarregado')) {
       sessionStorage.setItem('dateUtilsRecarregado', '1');
@@ -2699,7 +2699,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
 // e um indicador que sempre "parece atualizado" é pior que nenhum — só uma
 // constante no próprio arquivo garante que o valor vem do código que está
 // de fato rodando.
-const APP_VERSION = '2026-12-23';
+const APP_VERSION = '2026-12-23b';
 // Lista gerada (date-utils.js, testada em tests.html): início FIXO em Mar/2026
 // (índice 0 nunca muda de significado) até o mês atual + 12. Era um literal de
 // 12 meses que parava o app em 01/03/2027 — ver Decisões no CLAUDE.md.
@@ -3420,7 +3420,7 @@ function montarLancamentosMes(mesNome, allExtrato, allLancamentos, lancamentosRe
     let pertenceAoMes;
     if (modoCompetencia && tx.origem === 'cartao' && tx.tipo !== 'receita') {
       const cartao = cartaoMap[tx.cartao_nome] || {};
-      pertenceAoMes = getVencimentoIdx(tx.data, cartao.fechamento, cartao.vencimento) === mesIdx;
+      pertenceAoMes = competenciaCompraCartao(tx, cartao.fechamento, cartao.vencimento) === mesIdx;
     } else {
       pertenceAoMes = a === anoAtual && m === mesAtual;
     }
@@ -3578,7 +3578,7 @@ function calcularResumo(allLancamentos, allExtrato, cartoes, lancamentosRealizad
         if (!isNeutro && a === anoAtual && m === mesAtual) receita += v;
       } else if (tx.origem === 'cartao') {
         const cartao = cartaoMap[tx.cartao_nome] || {};
-        const venIdx = getVencimentoIdx(tx.data, cartao.fechamento, cartao.vencimento);
+        const venIdx = competenciaCompraCartao(tx, cartao.fechamento, cartao.vencimento);
         if (venIdx === mesIdx) {
           if (!isNeutro) despesa += v;
           if (tx.cartao_nome) faturas[tx.cartao_nome] = (faturas[tx.cartao_nome] || 0) + v;
@@ -4836,7 +4836,7 @@ function _duplicatasParcelado() {
     for (const t of extPluggy) {
       if (t.cartao_nome !== m.conta_nome || _chaveNomeParcelado(t.descricao) !== key) continue;
       if (Math.abs(Number(t.valor) - Number(m.valor)) > tol) continue;
-      const idx = getVencimentoIdx(t.data, fec, ven);
+      const idx = competenciaCompraCartao(t, fec, ven);
       if (meses.has(idx)) cobertos.add(idx);
     }
     for (const p of doPluggy) {
@@ -5037,7 +5037,7 @@ function _itensFatura(c, mesIdx, anoMes) {
   const itensExtrato = (state._allExtrato || [])
     .filter(tx =>
       tx.origem === 'cartao' && tx.cartao_nome === c.nome && tx.data &&
-      getVencimentoIdx(tx.data, fec, ven) === mesIdx
+      competenciaCompraCartao(tx, fec, ven) === mesIdx
     )
     .map(tx => ({
       id:          tx.id,
@@ -5499,7 +5499,7 @@ function montarDespesasMesRepasse(mesNome) {
     } else {
       const c   = cartaoMap[tx.cartao_nome] || {};
       const fec = c.fechamento || 1, ven = c.vencimento || 10;
-      if (getVencimentoIdx(tx.data, fec, ven) === mesIdx)
+      if (competenciaCompraCartao(tx, fec, ven) === mesIdx)
         items.push({ ...tx, contaCartao: tx.cartao_nome, fonte: 'extrato' });
     }
   });
@@ -6066,7 +6066,7 @@ function calcularCatsPorMes(mi) {
 
     if (tx.origem === 'cartao') {
       const c = cartaoMap[tx.cartao_nome] || {};
-      if (getVencimentoIdx(tx.data, c.fechamento, c.vencimento) !== mesIdx) continue;
+      if (competenciaCompraCartao(tx, c.fechamento, c.vencimento) !== mesIdx) continue;
       add(cat, val, { id: tx.id, fonte: 'extrato', apelido: tx.apelido || null, chave: tx.pluggy_compra_chave || null, data: tx.data, descricao: tx.descricao || '—', valor: val, conta: tx.cartao_nome || '' });
     } else {
       if (tx.categoria === 'fatura' || a !== anoAtual || m !== mesAtual) continue;
@@ -6257,7 +6257,7 @@ function calcularCatMeses(catId) {
     let vIdx;
     if (tx.origem === 'cartao') {
       const c = cartaoMap[tx.cartao_nome] || {};
-      vIdx = getVencimentoIdx(tx.data, c.fechamento, c.vencimento);
+      vIdx = competenciaCompraCartao(tx, c.fechamento, c.vencimento);
     } else {
       const [a, m] = tx.data.split('-').map(Number);
       vIdx = a * 12 + m;
@@ -6905,7 +6905,7 @@ function calcularLimiteDisponivel(cartao) {
   // 1. Extrato: compras avulsas via cartão em faturas ainda não pagas
   for (const tx of (state._allExtrato || [])) {
     if (tx.origem !== 'cartao' || tx.cartao_nome !== cartao.nome) continue;
-    const vIdx = getVencimentoIdx(tx.data, fec, ven);
+    const vIdx = competenciaCompraCartao(tx, fec, ven);
     if (vIdx < hojeIdx || isPago(vIdx)) continue;
     ocupado += Number(tx.valor || 0);
   }
@@ -8051,6 +8051,7 @@ async function importarPendentes(filtroNomes = null, opts = {}) {
           data: pt.data, descricao: descricaoFinal, categoria: categoriaConhecida || 'nao_classificado',
           valor, tipo: 'despesa', conta_nome: '', origem: 'cartao', cartao_nome: nome,
           origem_dado: 'pluggy', pluggy_compra_chave: compraChavePt || null,
+          ...(_extratoTemFaturaVenc() ? { fatura_venc: faturasMap.get(pt.metadata?.creditCardMetadata?.billId)?.due_date || null } : {}),
           apelido: (compraChavePt && apelidoPorCompra.get(compraChavePt)) || null,
         } : {
           data: pt.data, descricao: descricaoFinal, categoria: 'nao_classificado',
@@ -8142,6 +8143,8 @@ async function importarPendentes(filtroNomes = null, opts = {}) {
         .update({ terminado_em: new Date().toISOString(), status: 'ok', criadas: importadas })
         .eq('id', logId);
     }
+
+    try { await _preencherFaturaVenc(); } catch (e) { console.warn('[fatura_venc]', e); }
 
     // Detecção contínua de órfãs (14/09/2026, ver Decisões no CLAUDE.md):
     // linha de `extrato` com origem_dado='pluggy' sem NENHUMA `pluggy_transacoes`
@@ -9223,6 +9226,37 @@ function _pluggyGemeaPendente(pt, todas) {
     _valorIgual(o.valor, pt.valor) &&
     Math.abs(new Date(o.data + 'T00:00:00').getTime() - dt) <= 4 * 86400000
   ) || null;
+}
+
+// A coluna extrato.fatura_venc (migration 024) existe? O select * a traz quando existe.
+function _extratoTemFaturaVenc() {
+  const a = state._allExtrato;
+  return !!(a && a.length && 'fatura_venc' in a[0]);
+}
+
+// Preenche extrato.fatura_venc das compras de cartão importadas cuja transação da Pluggy já tem
+// billId com fatura conhecida (a fatura só existe depois que o banco a gera). Roda a cada importação.
+// Corrige sozinho a fronteira do fechamento: a compra passa a seguir a fatura REAL do banco.
+async function _preencherFaturaVenc() {
+  if (!_extratoTemFaturaVenc()) return 0;
+  const { data: sem } = await _sbTodos(() => _sb.from('extrato').select('id')
+    .eq('origem', 'cartao').eq('origem_dado', 'pluggy').is('fatura_venc', null), 'id');
+  const ids = (sem || []).map(r => r.id);
+  if (!ids.length) return 0;
+  const { data: faturas } = await _sbTodos(() => _sb.from('pluggy_faturas').select('bill_id,due_date'), 'bill_id');
+  const due = new Map((faturas || []).map(f => [f.bill_id, f.due_date]));
+  let n = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: txs } = await _sb.from('pluggy_transacoes').select('transacao_id,metadata')
+      .eq('transacao_fonte', 'extrato').in('transacao_id', ids.slice(i, i + 100));
+    for (const t of (txs || [])) {
+      const d = due.get(t.metadata?.creditCardMetadata?.billId);
+      if (!d) continue;
+      await _sb.from('extrato').update({ fatura_venc: d }).eq('id', t.transacao_id);
+      n++;
+    }
+  }
+  return n;
 }
 
 function _normalizarTexto(s) {

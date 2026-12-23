@@ -300,3 +300,15 @@ function ocorrenciasAgenda(lembretes, ano, mes) {
   }
   return out.sort((a, b) => a.dia - b.dia || String(a.lembrete.descricao).localeCompare(String(b.lembrete.descricao)));
 }
+
+// Competência (índice ano*12+mês do vencimento) de uma compra de CARTÃO em `extrato`.
+// Se a linha já tem `fatura_venc` (vencimento real da fatura, vindo da Pluggy via billId), vale ele;
+// senão estima pelo fechamento cadastrado (getVencimentoIdx). Fonte única: os fechamentos reais variam
+// de mês a mês (XP: 17, 18, 19...), então o dia fixo erra compras na fronteira.
+function competenciaCompraCartao(tx, fechamento, vencimento) {
+  if (tx && tx.fatura_venc) {
+    const [a, m] = String(tx.fatura_venc).slice(0, 10).split('-').map(Number);
+    if (a && m) return a * 12 + m;
+  }
+  return getVencimentoIdx(String(tx.data).slice(0, 10), fechamento, vencimento);
+}
