@@ -2699,7 +2699,7 @@ details[open] > .fat-row .fat-arrow { transform: rotate(90deg); }
 // e um indicador que sempre "parece atualizado" é pior que nenhum — só uma
 // constante no próprio arquivo garante que o valor vem do código que está
 // de fato rodando.
-const APP_VERSION = '2026-11-24';
+const APP_VERSION = '2026-12-23';
 // Lista gerada (date-utils.js, testada em tests.html): início FIXO em Mar/2026
 // (índice 0 nunca muda de significado) até o mês atual + 12. Era um literal de
 // 12 meses que parava o app em 01/03/2027 — ver Decisões no CLAUDE.md.
@@ -7926,7 +7926,7 @@ async function importarPendentes(filtroNomes = null, opts = {}) {
       let todasPt = [];
       if (ehCartao) {
         const r = await _sbTodos(() => _sb.from('pluggy_transacoes')
-          .select('pluggy_id,data,valor,descricao,metadata').eq('pluggy_account_id', m.pluggy_account_id)
+          .select('pluggy_id,data,valor,descricao,metadata,status,tipo,transacao_id,transacao_fonte').eq('pluggy_account_id', m.pluggy_account_id)
           .gte('data', dataInicial).lte('data', hojeStr), 'pluggy_id');
         todasPt = r.data || [];
       }
@@ -7994,6 +7994,22 @@ async function importarPendentes(filtroNomes = null, opts = {}) {
           };
           if (instNumPt > g.maxInstNum) { g.maxInstNum = instNumPt; g.ultimaData = pt.data; g.valor = valor; }
           gruposParcelado.set(compraChavePt, g);
+        }
+
+        // Compra que estava PENDING e agora veio POSTED: a Pluggy entrega a LANÇADA com
+        // pluggy_id novo e mantém a pendente no espelho. A pendente já virou linha de extrato
+        // (e está 'reivindicada'), então sem isto a lançada entraria como linha nova e a compra
+        // contaria em dobro na fatura (achado 23/12/2026, XP Visa). A lançada assume a linha da
+        // pendente (mantém categoria/subtítulo) e a pendente fica 'ignorada'.
+        if (ehCartao && pt.tipo === 'DEBIT' && pt.status !== 'PENDING') {
+          const gemea = _pluggyGemeaPendente(pt, todasPt);
+          if (gemea) {
+            await _sb.from('pluggy_transacoes').update({ transacao_id: gemea.transacao_id, transacao_fonte: 'extrato' }).eq('pluggy_id', pt.pluggy_id);
+            await _sb.from('pluggy_transacoes').update({ transacao_id: null, transacao_fonte: 'ignorada' }).eq('pluggy_id', gemea.pluggy_id);
+            gemea.transacao_fonte = 'ignorada';
+            casadas++;
+            continue;
+          }
         }
 
         const match = _pluggyJaExisteNoApp(pt, nome, ehCartao, valor, cache);
@@ -9195,6 +9211,18 @@ function _pluggyEhSombra(pt, todas) {
     const on = _normalizarTexto(o.descricao).replace(/[^A-Z0-9]/g, '');
     return !!on && (dn.startsWith(on) || on.startsWith(dn));
   });
+}
+
+// Pendente já importada que é a mesma compra da lançada `pt`: cartão, DEBIT, valor igual,
+// data até 4 dias de diferença, ainda ligada a uma linha de extrato.
+function _pluggyGemeaPendente(pt, todas) {
+  const dt = new Date(pt.data + 'T00:00:00').getTime();
+  return (todas || []).find(o =>
+    o.pluggy_id !== pt.pluggy_id && o.status === 'PENDING' && o.tipo === 'DEBIT' &&
+    o.transacao_fonte === 'extrato' && o.transacao_id &&
+    _valorIgual(o.valor, pt.valor) &&
+    Math.abs(new Date(o.data + 'T00:00:00').getTime() - dt) <= 4 * 86400000
+  ) || null;
 }
 
 function _normalizarTexto(s) {
